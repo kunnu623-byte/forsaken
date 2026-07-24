@@ -1,0 +1,1439 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local FlowGameManager = require(
+	game.ReplicatedStorage.Modules.Minigames.FlowGameManager
+)
+local Sprinting = require(
+	game.ReplicatedStorage.Systems.Character.Game.Sprinting
+)
+
+local localPlayer = Players.LocalPlayer
+local env = getgenv()
+
+if env.AzureForsakenHubCleanup then
+	pcall(env.AzureForsakenHubCleanup)
+end
+
+local Library = loadstring(game:HttpGet(
+	"https://raw.githubusercontent.com/deividcomsono/Obsidian/refs/heads/main/Library.lua"
+))()
+env.AzureForsakenLibrary = Library
+
+local playerESP = true
+local generatorESP = true
+local infiniteSprint = false
+local roundJump = false
+local speedBoost = false
+local applySpeedBoost
+local moveDuringSkills = false
+local skillLockOriginals = {}
+local restoreSkillMovement
+local noclip = false
+local collisionOriginals = {}
+local restoreCollisions
+local insideWallSince
+local lastSafeCFrame
+local attackCameraAim = false
+local teleportToNearestPlayer
+local skyFreecam = false
+local startSkyFreecam
+local stopSkyFreecam
+local freecamRootCFrame
+local freecamRootAnchored
+local freecamCameraType
+local freecamCameraSubject
+local freecamCFrame
+local freecamYaw = 0
+local freecamPitch = 0
+local freecamRotating = false
+local survivalMode = false
+local lastDangerWarning = 0
+local autoPuzzle = false
+local lastSolvedGame
+local autoAllGenerators = false
+local autoAllWorkerRunning = false
+local startAutoAllGenerators
+local connections = {}
+local playerTracked = {}
+local generatorTracked = {}
+local originalLighting = {
+	Brightness = Lighting.Brightness,
+	ClockTime = Lighting.ClockTime,
+	FogEnd = Lighting.FogEnd,
+	GlobalShadows = Lighting.GlobalShadows,
+	Ambient = Lighting.Ambient,
+	OutdoorAmbient = Lighting.OutdoorAmbient,
+}
+
+local visualContainer = Instance.new("Folder")
+visualContainer.Name = "AzureForsakenVisuals"
+visualContainer.Parent = CoreGui
+
+local survivalGui = Instance.new("ScreenGui")
+survivalGui.Name = "AzureSurvivalMode"
+survivalGui.ResetOnSpawn = false
+survivalGui.IgnoreGuiInset = true
+survivalGui.Enabled = false
+survivalGui.Parent = CoreGui
+
+local survivalPanel = Instance.new("Frame")
+survivalPanel.AnchorPoint = Vector2.new(0.5, 0)
+survivalPanel.Position = UDim2.new(0.5, 0, 0, 28)
+survivalPanel.Size = UDim2.fromOffset(300, 82)
+survivalPanel.BackgroundColor3 = Color3.fromRGB(12, 16, 24)
+survivalPanel.BackgroundTransparency = 0.12
+survivalPanel.BorderSizePixel = 0
+survivalPanel.Parent = survivalGui
+
+local survivalCorner = Instance.new("UICorner")
+survivalCorner.CornerRadius = UDim.new(0, 12)
+survivalCorner.Parent = survivalPanel
+
+local survivalStroke = Instance.new("UIStroke")
+survivalStroke.Thickness = 2
+survivalStroke.Color = Color3.fromRGB(65, 220, 130)
+survivalStroke.Parent = survivalPanel
+
+local survivalArrow = Instance.new("TextLabel")
+survivalArrow.Position = UDim2.fromOffset(12, 7)
+survivalArrow.Size = UDim2.fromOffset(62, 62)
+survivalArrow.BackgroundTransparency = 1
+survivalArrow.Font = Enum.Font.GothamBold
+survivalArrow.Text = "▲"
+survivalArrow.TextColor3 = Color3.fromRGB(65, 220, 130)
+survivalArrow.TextSize = 48
+survivalArrow.Parent = survivalPanel
+
+local survivalText = Instance.new("TextLabel")
+survivalText.Position = UDim2.fromOffset(78, 8)
+survivalText.Size = UDim2.new(1, -90, 1, -16)
+survivalText.BackgroundTransparency = 1
+survivalText.Font = Enum.Font.GothamBold
+survivalText.Text = "킬러를 찾는 중..."
+survivalText.TextColor3 = Color3.fromRGB(65, 220, 130)
+survivalText.TextSize = 18
+survivalText.TextWrapped = true
+survivalText.TextXAlignment = Enum.TextXAlignment.Left
+survivalText.Parent = survivalPanel
+
+local Window = Library:CreateWindow({
+	Title = "AZURE 버려진 허브",
+	Footer = "Obsidian UI",
+	Center = true,
+	AutoShow = true,
+	Resizable = true,
+	ShowCustomCursor = true,
+	ShowMobileButtons = true,
+	NotifySide = "Right",
+	ToggleKeybind = Enum.KeyCode.RightShift,
+	Animations = {
+		ToggleWindow = true,
+		TabSwitch = true,
+		Groupbox = true,
+		Dropdown = true,
+		KeyPicker = true,
+	},
+})
+
+local Tabs = {
+	Visuals = Window:AddTab({
+		Name = "ESP",
+		Description = "플레이어와 발전기 표시",
+		Icon = "eye",
+	}),
+	Settings = Window:AddTab({
+		Name = "설정",
+		Description = "허브 및 화면 설정",
+		Icon = "settings",
+	}),
+}
+
+local PlayerGroup = Tabs.Visuals:AddLeftGroupbox("플레이어", "users")
+local WorldGroup = Tabs.Visuals:AddRightGroupbox("월드", "map")
+local MenuGroup = Tabs.Settings:AddLeftGroupbox("허브", "wrench")
+
+PlayerGroup:AddToggle("AzurePlayerESP", {
+	Text = "플레이어 ESP",
+	Tooltip = "살인마는 빨강, 생존자는 초록으로 표시합니다.",
+	Default = true,
+	Callback = function(value)
+		playerESP = value
+	end,
+})
+
+PlayerGroup:AddToggle("AzureInfiniteSprint", {
+	Text = "무한 달리기",
+	Tooltip = "스태미나 소모를 막고 최대 스태미나를 유지합니다.",
+	Default = false,
+	Callback = function(value)
+		infiniteSprint = value
+		Sprinting.StaminaLossDisabled = value
+
+		if value then
+			Sprinting.Stamina = Sprinting.MaxStamina or 100
+			if Sprinting.__staminaChangedEvent then
+				Sprinting.__staminaChangedEvent:Fire(Sprinting.Stamina)
+			end
+		end
+	end,
+})
+
+PlayerGroup:AddToggle("AzureRoundJump", {
+	Text = "무한 점프",
+	Tooltip = "라운드 중 점프 입력과 Humanoid 점프 상태를 활성화합니다.",
+	Default = false,
+	Callback = function(value)
+		roundJump = value
+		local character = localPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+		if humanoid then
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, value)
+			if value then
+				humanoid.UseJumpPower = true
+				humanoid.JumpPower = math.max(humanoid.JumpPower, 50)
+			end
+		end
+	end,
+})
+
+PlayerGroup:AddToggle("AzureSpeedBoost", {
+	Text = "이동속도 20% 증가",
+	Tooltip = "기본 이동속도를 20% 높입니다.",
+	Default = false,
+	Callback = function(value)
+		speedBoost = value
+		if applySpeedBoost then
+			applySpeedBoost()
+		end
+	end,
+})
+
+PlayerGroup:AddToggle("AzureMoveDuringSkills", {
+	Text = "킬러 스킬 중 이동",
+	Tooltip = "킬러 스킬이 적용한 이동속도 제한을 제거합니다.",
+	Default = false,
+	Callback = function(value)
+		moveDuringSkills = value
+		if not value and restoreSkillMovement then
+			restoreSkillMovement()
+		end
+	end,
+})
+
+PlayerGroup:AddToggle("AzureNoclip", {
+	Text = "벽 통과",
+	Tooltip = "로컬 캐릭터의 파트 충돌을 비활성화합니다.",
+	Default = false,
+	Risky = true,
+	Callback = function(value)
+		noclip = value
+		if not value and restoreCollisions then
+			restoreCollisions()
+		end
+	end,
+})
+
+PlayerGroup:AddToggle("AzureAttackCameraAim", {
+	Text = "평타 카메라 조준",
+	Tooltip = "킬러의 평타 입력 시 가장 가까운 생존자 방향으로 카메라를 돌립니다.",
+	Default = false,
+	Callback = function(value)
+		attackCameraAim = value
+	end,
+})
+
+PlayerGroup:AddToggle("AzureSkyFreecam", {
+	Text = "몸체 + 카메라 하늘 이동",
+	Tooltip = "캐릭터 전체와 기본 카메라를 함께 하늘로 이동합니다.",
+	Default = false,
+	Risky = true,
+	Callback = function(value)
+		if value then
+			if startSkyFreecam then
+				startSkyFreecam()
+			end
+		elseif stopSkyFreecam then
+			stopSkyFreecam()
+		end
+	end,
+})
+
+PlayerGroup:AddToggle("AzureSurvivalMode", {
+	Text = "생존 모드",
+	Tooltip = "가장 가까운 킬러의 방향, 거리와 위험 단계를 표시합니다.",
+	Default = false,
+	Callback = function(value)
+		survivalMode = value
+		survivalGui.Enabled = value
+	end,
+})
+
+PlayerGroup:AddButton({
+	Text = "가장 가까운 플레이어 순간이동",
+	Func = function()
+		if teleportToNearestPlayer then
+			teleportToNearestPlayer()
+		end
+	end,
+	DoubleClick = false,
+	Tooltip = "가장 가까운 플레이어의 앞쪽으로 이동합니다.",
+})
+
+PlayerGroup:AddLabel("히트박스"):AddKeyPicker("AzureTeleportKey", {
+	Default = "T",
+	Mode = "Press",
+	Text = "히트박스",
+	Callback = function()
+		if teleportToNearestPlayer then
+			teleportToNearestPlayer()
+		end
+	end,
+})
+
+PlayerGroup:AddLabel({
+	Text = "빨강: 살인마\n초록: 생존자\n이름, 역할, 거리를 표시합니다.",
+	DoesWrap = true,
+})
+
+WorldGroup:AddToggle("AzureGeneratorESP", {
+	Text = "발전기 ESP",
+	Tooltip = "발전기의 진행률과 거리를 표시합니다.",
+	Default = true,
+	Callback = function(value)
+		generatorESP = value
+	end,
+})
+
+WorldGroup:AddToggle("AzureAutoPuzzle", {
+	Text = "발전기 퍼즐 자동 풀기",
+	Tooltip = "발전기에 정상 진입하면 화면에 나온 퍼즐의 정답 경로를 자동으로 완성합니다.",
+	Default = false,
+	Risky = true,
+	Callback = function(value)
+		autoPuzzle = value
+		lastSolvedGame = nil
+	end,
+})
+
+WorldGroup:AddToggle("AzureAutoAllGenerators", {
+	Text = "모든 발전기 자동 완료",
+	Tooltip = "미완료 발전기로 이동해 프롬프트를 실행하고 자동 퍼즐로 완료합니다.",
+	Default = false,
+	Risky = true,
+	Callback = function(value)
+		autoAllGenerators = value
+		if value and startAutoAllGenerators then
+			task.spawn(startAutoAllGenerators)
+		end
+	end,
+})
+
+WorldGroup:AddToggle("AzureFullbright", {
+	Text = "밝기 강화",
+	Tooltip = "어두운 맵을 밝게 표시합니다.",
+	Default = false,
+	Callback = function(value)
+		if value then
+			Lighting.Brightness = 4
+			Lighting.ClockTime = 14
+			Lighting.FogEnd = 100000
+			Lighting.GlobalShadows = false
+			Lighting.Ambient = Color3.fromRGB(180, 180, 180)
+			Lighting.OutdoorAmbient = Color3.fromRGB(180, 180, 180)
+		else
+			for property, originalValue in originalLighting do
+				Lighting[property] = originalValue
+			end
+		end
+	end,
+})
+
+WorldGroup:AddLabel({
+	Text = "노랑: 발전기\n진행률과 현재 거리를 실시간으로 표시합니다.",
+	DoesWrap = true,
+})
+
+MenuGroup:AddLabel({
+	Text = "RightShift 키 또는 모바일 버튼으로 허브를 열고 닫을 수 있습니다.",
+	DoesWrap = true,
+})
+
+MenuGroup:AddButton({
+	Text = "허브 종료",
+	Func = function()
+		if env.AzureForsakenHubCleanup then
+			env.AzureForsakenHubCleanup()
+		end
+	end,
+	DoubleClick = true,
+	Tooltip = "두 번 눌러 허브와 모든 ESP를 제거합니다.",
+})
+
+local function getRoot(model)
+	return model and (
+		model:FindFirstChild("HumanoidRootPart")
+		or model.PrimaryPart
+		or model:FindFirstChildWhichIsA("BasePart", true)
+	)
+end
+
+startSkyFreecam = function()
+	if skyFreecam then
+		return
+	end
+
+	local character = localPlayer.Character
+	local root = getRoot(character)
+	local camera = workspace.CurrentCamera
+	if not root or not camera then
+		return
+	end
+
+	skyFreecam = true
+	freecamRootCFrame = root.CFrame
+	freecamRootAnchored = root.Anchored
+	freecamCameraType = camera.CameraType
+	freecamCameraSubject = camera.CameraSubject
+	freecamCFrame = camera.CFrame
+
+	local look = freecamCFrame.LookVector
+	freecamYaw = math.atan2(-look.X, -look.Z)
+	freecamPitch = math.asin(math.clamp(look.Y, -1, 1))
+
+	local skyPivot = character:GetPivot() + Vector3.new(0, 2500, 0)
+	character:PivotTo(skyPivot)
+
+	for _, descendant in character:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			descendant.AssemblyLinearVelocity = Vector3.zero
+			descendant.AssemblyAngularVelocity = Vector3.zero
+		end
+	end
+
+	root.Anchored = true
+
+	camera.CameraType = Enum.CameraType.Custom
+	camera.CameraSubject = character:FindFirstChildOfClass("Humanoid")
+	camera.CFrame = freecamCFrame + Vector3.new(0, 2500, 0)
+end
+
+stopSkyFreecam = function()
+	if not skyFreecam then
+		return
+	end
+
+	skyFreecam = false
+	freecamRotating = false
+
+	local root = getRoot(localPlayer.Character)
+	local camera = workspace.CurrentCamera
+	if root then
+		root.Anchored = freecamRootAnchored == true
+		if freecamRootCFrame then
+			root.CFrame = freecamRootCFrame
+		end
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+
+	if camera then
+		camera.CameraType = freecamCameraType or Enum.CameraType.Custom
+		camera.CameraSubject = freecamCameraSubject
+	end
+
+	freecamRootCFrame = nil
+	freecamCFrame = nil
+end
+
+teleportToNearestPlayer = function()
+	local localCharacter = localPlayer.Character
+	local localRoot = getRoot(localCharacter)
+
+	if not localRoot then
+		Library:Notify({
+			Title = "순간이동",
+			Description = "캐릭터를 찾을 수 없습니다.",
+			Time = 2,
+		})
+		return
+	end
+
+	local nearestModel
+	local nearestRoot
+	local nearestDistance
+	local nearestRole
+
+	for model, data in playerTracked do
+		if model == localCharacter
+			or model.Name == localPlayer.Name
+			or not model.Parent
+			or not data.root
+			or not data.root.Parent then
+			continue
+		end
+
+		local distance = (localRoot.Position - data.root.Position).Magnitude
+		if not nearestDistance or distance < nearestDistance then
+			nearestDistance = distance
+			nearestModel = model
+			nearestRoot = data.root
+			nearestRole = data.role
+		end
+	end
+
+	if not nearestModel then
+		Library:Notify({
+			Title = "순간이동",
+			Description = "주변에 플레이어가 없습니다.",
+			Time = 2,
+		})
+		return
+	end
+
+	local destination = (
+		nearestRoot.CFrame * CFrame.new(0, 0, -3.5)
+	).Position
+	localRoot.CFrame = CFrame.lookAt(
+		destination,
+		nearestRoot.Position
+	)
+	localRoot.AssemblyLinearVelocity = Vector3.zero
+	localRoot.AssemblyAngularVelocity = Vector3.zero
+
+	local camera = workspace.CurrentCamera
+	if camera then
+		local head = nearestModel:FindFirstChild("Head")
+		local lookTarget = head and head.Position
+			or nearestRoot.Position + Vector3.new(0, 2, 0)
+		local cameraOffset = Vector3.new(0, 3, -7)
+
+		camera.CFrame = CFrame.new(
+			localRoot.Position + cameraOffset,
+			lookTarget
+		)
+	end
+
+	Library:Notify({
+		Title = "순간이동",
+		Description = string.format(
+			"%s (%s) | %.0fm → 이동 완료",
+			nearestModel.Name,
+			nearestRole == "KILLER" and "살인마" or "생존자",
+			nearestDistance
+		),
+		Time = 3,
+	})
+end
+
+local lastMouseTeleport = 0
+table.insert(connections, UserInputService.InputBegan:Connect(function(input)
+	local key = Library.Options.AzureTeleportKey
+	if not key or key.Mode ~= "Press" then
+		return
+	end
+
+	local expected
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		expected = "MB2"
+	elseif input.UserInputType == Enum.UserInputType.MouseButton3 then
+		expected = "MB3"
+	else
+		return
+	end
+
+	if tostring(key.Value) == expected
+		and os.clock() - lastMouseTeleport >= 0.25 then
+		lastMouseTeleport = os.clock()
+		teleportToNearestPlayer()
+	end
+end))
+
+table.insert(connections, UserInputService.InputBegan:Connect(function(input)
+	if skyFreecam and input.UserInputType == Enum.UserInputType.MouseButton2 then
+		freecamRotating = true
+	end
+end))
+
+table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		freecamRotating = false
+	end
+end))
+
+table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+	if skyFreecam
+		and freecamRotating
+		and input.UserInputType == Enum.UserInputType.MouseMovement then
+		freecamYaw -= input.Delta.X * 0.003
+		freecamPitch = math.clamp(
+			freecamPitch - input.Delta.Y * 0.003,
+			math.rad(-89),
+			math.rad(89)
+		)
+	end
+end))
+
+applySpeedBoost = function()
+	local character = localPlayer.Character
+	local multipliers = character and character:FindFirstChild("SpeedMultipliers")
+	if not multipliers then
+		return
+	end
+
+	local multiplier = multipliers:FindFirstChild("AzureSpeedBoost")
+	if speedBoost then
+		if not multiplier then
+			multiplier = Instance.new("NumberValue")
+			multiplier.Name = "AzureSpeedBoost"
+			multiplier.Parent = multipliers
+		end
+		multiplier.Value = 1.2
+	elseif multiplier then
+		multiplier:Destroy()
+	end
+end
+
+restoreSkillMovement = function()
+	for valueObject, originalValue in skillLockOriginals do
+		if valueObject.Parent then
+			valueObject.Value = originalValue
+		end
+	end
+	table.clear(skillLockOriginals)
+end
+
+local function applySkillMovement()
+	local character = localPlayer.Character
+	if not character or not character.Parent or character.Parent.Name ~= "Killers" then
+		restoreSkillMovement()
+		return
+	end
+
+	local multipliers = character:FindFirstChild("SpeedMultipliers")
+	if not multipliers then
+		return
+	end
+
+	for _, valueObject in multipliers:GetChildren() do
+		if valueObject:IsA("NumberValue")
+			and valueObject.Name ~= "AzureSpeedBoost"
+			and valueObject.Value < 1 then
+			if skillLockOriginals[valueObject] == nil then
+				skillLockOriginals[valueObject] = valueObject.Value
+			end
+			valueObject.Value = 1
+		end
+	end
+
+	Sprinting.isSpeedLocked = false
+end
+
+restoreCollisions = function()
+	for part, originalValue in collisionOriginals do
+		if part.Parent then
+			part.CanCollide = originalValue
+		end
+	end
+	table.clear(collisionOriginals)
+end
+
+local function applyNoclip()
+	local character = localPlayer.Character
+	if not character then
+		return
+	end
+
+	for _, descendant in character:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			if collisionOriginals[descendant] == nil then
+				collisionOriginals[descendant] = descendant.CanCollide
+			end
+			descendant.CanCollide = false
+		end
+	end
+end
+
+local function isInsideWall(character, root)
+	local overlap = OverlapParams.new()
+	overlap.FilterType = Enum.RaycastFilterType.Exclude
+	overlap.FilterDescendantsInstances = { character }
+	overlap.MaxParts = 20
+
+	for _, part in workspace:GetPartBoundsInBox(
+		root.CFrame,
+		Vector3.new(2.2, 2.2, 2.2),
+		overlap
+	) do
+		if part.CanCollide and part.Transparency < 1 then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function updateWallEscape()
+	local character = localPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not character or not root then
+		insideWallSince = nil
+		return
+	end
+
+	if isInsideWall(character, root) then
+		insideWallSince = insideWallSince or os.clock()
+
+		if os.clock() - insideWallSince >= 3 and lastSafeCFrame then
+			root.CFrame = lastSafeCFrame
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			insideWallSince = nil
+
+			Library:Notify({
+				Title = "벽 통과",
+				Description = "벽 내부에 3초간 머물러 안전 위치로 이동했습니다.",
+				Time = 3,
+			})
+		end
+	else
+		insideWallSince = nil
+		lastSafeCFrame = root.CFrame
+	end
+end
+
+table.insert(connections, UserInputService.JumpRequest:Connect(function()
+	if not roundJump then
+		return
+	end
+
+	local character = localPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.Health > 0 then
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+		humanoid.UseJumpPower = true
+		humanoid.JumpPower = math.max(humanoid.JumpPower, 50)
+		humanoid.Jump = true
+		humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+	end
+end))
+
+local function getNearestSurvivor()
+	local character = localPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local playerFolder = workspace:FindFirstChild("Players")
+	local survivors = playerFolder and playerFolder:FindFirstChild("Survivors")
+	if not root or not survivors then
+		return
+	end
+
+	local nearestRoot
+	local nearestDistance = math.huge
+
+	for _, model in survivors:GetChildren() do
+		local targetRoot = getRoot(model)
+		local humanoid = model:FindFirstChildOfClass("Humanoid")
+		if targetRoot and (not humanoid or humanoid.Health > 0) then
+			local distance = (targetRoot.Position - root.Position).Magnitude
+			if distance < nearestDistance then
+				nearestDistance = distance
+				nearestRoot = targetRoot
+			end
+		end
+	end
+
+	return nearestRoot
+end
+
+local function getNearestKiller()
+	local character = localPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local playerFolder = workspace:FindFirstChild("Players")
+	local killers = playerFolder and playerFolder:FindFirstChild("Killers")
+	if not root or not killers then
+		return
+	end
+
+	local nearestModel
+	local nearestRoot
+	local nearestDistance = math.huge
+
+	for _, model in killers:GetChildren() do
+		if model ~= character and model.Name ~= localPlayer.Name then
+			local targetRoot = getRoot(model)
+			local humanoid = model:FindFirstChildOfClass("Humanoid")
+			if targetRoot and (not humanoid or humanoid.Health > 0) then
+				local distance = (targetRoot.Position - root.Position).Magnitude
+				if distance < nearestDistance then
+					nearestModel = model
+					nearestRoot = targetRoot
+					nearestDistance = distance
+				end
+			end
+		end
+	end
+
+	return nearestModel, nearestRoot, nearestDistance
+end
+
+table.insert(connections, UserInputService.InputBegan:Connect(function(input)
+	if not attackCameraAim
+		or input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+		return
+	end
+
+	local character = localPlayer.Character
+	if not character or not character.Parent or character.Parent.Name ~= "Killers" then
+		return
+	end
+
+	local targetRoot = getNearestSurvivor()
+	local camera = workspace.CurrentCamera
+	if targetRoot and camera then
+		camera.CFrame = CFrame.lookAt(
+			camera.CFrame.Position,
+			targetRoot.Position + Vector3.new(0, 1.5, 0)
+		)
+	end
+end))
+
+local function removeTracked(storage, object)
+	local data = storage[object]
+	if not data then
+		return
+	end
+
+	data.highlight:Destroy()
+	data.billboard:Destroy()
+	storage[object] = nil
+end
+
+local function createVisual(adornee, root, color)
+	local highlight = Instance.new("Highlight")
+	highlight.Adornee = adornee
+	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	highlight.FillColor = color
+	highlight.FillTransparency = 0.25
+	highlight.OutlineColor = color
+	highlight.OutlineTransparency = 0
+	highlight.Parent = visualContainer
+
+	local billboard = Instance.new("BillboardGui")
+	billboard.Adornee = adornee:FindFirstChild("Head") or root
+	billboard.AlwaysOnTop = true
+	billboard.Size = UDim2.fromOffset(230, 48)
+	billboard.StudsOffset = Vector3.new(0, 3, 0)
+	billboard.Parent = visualContainer
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundColor3 = Color3.fromRGB(8, 10, 15)
+	label.BackgroundTransparency = 0.3
+	label.BorderSizePixel = 0
+	label.Font = Enum.Font.GothamBold
+	label.TextColor3 = color
+	label.TextScaled = true
+	label.TextStrokeTransparency = 0.35
+	label.Parent = billboard
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 7)
+	corner.Parent = label
+
+	return highlight, billboard, label
+end
+
+local function addPlayerModel(model, role)
+	if playerTracked[model]
+		or not model:IsA("Model")
+		or model == localPlayer.Character
+		or model.Name == localPlayer.Name then
+		return
+	end
+
+	local root = getRoot(model)
+	if not root then
+		return
+	end
+
+	local color = role == "KILLER"
+		and Color3.fromRGB(255, 55, 65)
+		or Color3.fromRGB(55, 235, 125)
+	local highlight, billboard, label = createVisual(model, root, color)
+
+	playerTracked[model] = {
+		role = role,
+		root = root,
+		highlight = highlight,
+		billboard = billboard,
+		label = label,
+	}
+end
+
+local function addGenerator(model)
+	if generatorTracked[model] or not model:IsA("Model") then
+		return
+	end
+
+	local root = getRoot(model)
+	local progress = model:FindFirstChild("Progress", true)
+	if not root or not progress or not progress:IsA("NumberValue") then
+		return
+	end
+
+	local color = Color3.fromRGB(255, 205, 45)
+	local highlight, billboard, label = createVisual(model, root, color)
+	billboard.StudsOffset = Vector3.new(0, 3.5, 0)
+
+	generatorTracked[model] = {
+		root = root,
+		progress = progress,
+		highlight = highlight,
+		billboard = billboard,
+		label = label,
+	}
+end
+
+local function scan()
+	local playerFolder = workspace:FindFirstChild("Players")
+	if playerFolder then
+		local killers = playerFolder:FindFirstChild("Killers")
+		local survivors = playerFolder:FindFirstChild("Survivors")
+
+		if killers then
+			for _, model in killers:GetChildren() do
+				addPlayerModel(model, "KILLER")
+			end
+		end
+
+		if survivors then
+			for _, model in survivors:GetChildren() do
+				addPlayerModel(model, "SURVIVOR")
+			end
+		end
+	end
+
+	local map = workspace:FindFirstChild("Map")
+	local ingame = map and map:FindFirstChild("Ingame")
+	if ingame then
+		for _, descendant in ingame:GetDescendants() do
+			if descendant:IsA("Model")
+				and descendant.Name == "Generator"
+				and descendant.Parent.Name ~= "Instances" then
+				addGenerator(descendant)
+			end
+		end
+	end
+end
+
+local function samePoint(a, b)
+	return a.row == b.row and a.col == b.col
+end
+
+local function orderSolutionPath(activeGame, color)
+	local cells = activeGame.Solution[color]
+	local targets = activeGame.targetPairs[color]
+	if not cells or not targets or not targets[1] then
+		return {}
+	end
+
+	local remaining = {}
+	for _, point in cells do
+		remaining[point.row .. ":" .. point.col] = {
+			row = point.row,
+			col = point.col,
+		}
+	end
+
+	local path = {}
+	local current = {
+		row = targets[1].row,
+		col = targets[1].col,
+	}
+	local previous
+
+	while current do
+		table.insert(path, current)
+		remaining[current.row .. ":" .. current.col] = nil
+
+		if targets[2] and samePoint(current, targets[2]) then
+			break
+		end
+
+		local nextPoint
+		for _, offset in {
+			{ -1, 0 },
+			{ 1, 0 },
+			{ 0, -1 },
+			{ 0, 1 },
+		} do
+			local row = current.row + offset[1]
+			local col = current.col + offset[2]
+			local candidate = remaining[row .. ":" .. col]
+
+			if candidate and (
+				not previous
+				or candidate.row ~= previous.row
+				or candidate.col ~= previous.col
+			) then
+				nextPoint = candidate
+				break
+			end
+		end
+
+		previous = current
+		current = nextPoint
+	end
+
+	return path
+end
+
+local function connectPuzzle(activeGame)
+	for color = 1, #activeGame.targetPairs do
+		local toggle = Library.Toggles.AzureAutoPuzzle
+		local enabled = toggle and toggle.Value or autoPuzzle
+
+		if not enabled
+			or FlowGameManager.activeGame ~= activeGame
+			or activeGame.gameEnded then
+			return
+		end
+
+		local path = orderSolutionPath(activeGame, color)
+		local firstPoint = path[1]
+
+		if firstPoint then
+			activeGame.isDrawing = true
+			activeGame.drawingStart = {
+				row = firstPoint.row,
+				col = firstPoint.col,
+				color = color,
+			}
+			activeGame.paths[color] = {
+				{
+					row = firstPoint.row,
+					col = firstPoint.col,
+				},
+			}
+			activeGame:CircleEffect(firstPoint.row, firstPoint.col)
+			activeGame:updateGui()
+			task.wait(0.04)
+
+			for index = 2, #path do
+				local point = path[index]
+				table.insert(activeGame.paths[color], {
+					row = point.row,
+					col = point.col,
+				})
+				activeGame:updateGui()
+				task.wait(0.025)
+			end
+
+			activeGame.isDrawing = false
+			activeGame.drawingStart = nil
+			activeGame:updateGui()
+			activeGame:checkForWin()
+			task.wait(0.05)
+		end
+	end
+end
+
+local function getUnfinishedGenerators()
+	local result = {}
+	local map = workspace:FindFirstChild("Map")
+	local ingame = map and map:FindFirstChild("Ingame")
+	if not ingame then
+		return result
+	end
+
+	for _, model in ingame:GetDescendants() do
+		if model:IsA("Model")
+			and model.Name == "Generator"
+			and model.Parent.Name ~= "Instances" then
+			local progress = model:FindFirstChild("Progress")
+			local main = model:FindFirstChild("Main")
+			local prompt = main and main:FindFirstChild("Prompt")
+
+			if progress and progress:IsA("NumberValue")
+				and progress.Value < 100
+				and main
+				and main:IsA("BasePart")
+				and prompt
+				and prompt:IsA("ProximityPrompt") then
+				table.insert(result, model)
+			end
+		end
+	end
+
+	return result
+end
+
+startAutoAllGenerators = function()
+	if autoAllWorkerRunning then
+		return
+	end
+
+	autoAllWorkerRunning = true
+	local root = getRoot(localPlayer.Character)
+	local returnCFrame = root and root.CFrame
+	local puzzleToggle = Library.Toggles.AzureAutoPuzzle
+
+	if puzzleToggle and not puzzleToggle.Value then
+		puzzleToggle:SetValue(true)
+	end
+
+	Library:Notify({
+		Title = "자동 발전기",
+		Description = "미완료 발전기를 탐색합니다.",
+		Time = 3,
+	})
+
+	while autoAllGenerators do
+		root = getRoot(localPlayer.Character)
+		if not root then
+			task.wait(0.5)
+			continue
+		end
+
+		local generators = getUnfinishedGenerators()
+		if #generators == 0 then
+			Library:Notify({
+				Title = "자동 발전기",
+				Description = "모든 발전기를 완료했습니다.",
+				Time = 4,
+			})
+			break
+		end
+
+		table.sort(generators, function(a, b)
+			return (a.Main.Position - root.Position).Magnitude
+				< (b.Main.Position - root.Position).Magnitude
+		end)
+
+		local generator = generators[1]
+		local progress = generator:FindFirstChild("Progress")
+		local main = generator:FindFirstChild("Main")
+		local prompt = main and main:FindFirstChild("Prompt")
+
+		if not progress or not main or not prompt then
+			task.wait(0.25)
+			continue
+		end
+
+		root.CFrame = main.CFrame * CFrame.new(0, 0, -3)
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		task.wait(0.3)
+
+		local triggered = pcall(function()
+			fireproximityprompt(prompt)
+		end)
+
+		if not triggered then
+			pcall(function()
+				prompt:InputHoldBegin()
+				task.wait(math.max(prompt.HoldDuration, 0.1))
+				prompt:InputHoldEnd()
+			end)
+		end
+
+		local startedAt = os.clock()
+		while autoAllGenerators
+			and generator.Parent
+			and progress.Parent
+			and progress.Value < 100
+			and os.clock() - startedAt < 25 do
+			task.wait(0.15)
+		end
+
+		if progress.Parent and progress.Value < 100 then
+			Library:Notify({
+				Title = "자동 발전기",
+				Description = "발전기 진입에 실패해 다시 시도합니다.",
+				Time = 2,
+			})
+			task.wait(0.5)
+		else
+			task.wait(0.25)
+		end
+	end
+
+	autoAllGenerators = false
+	local allToggle = Library.Toggles.AzureAutoAllGenerators
+	if allToggle and allToggle.Value then
+		allToggle:SetValue(false)
+	end
+
+	root = getRoot(localPlayer.Character)
+	if root and returnCFrame then
+		root.CFrame = returnCFrame
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+
+	autoAllWorkerRunning = false
+end
+
+local scanElapsed = 1
+table.insert(connections, RunService.RenderStepped:Connect(function(delta)
+	if survivalMode then
+		local character = localPlayer.Character
+		local localRoot = character and character:FindFirstChild("HumanoidRootPart")
+		local killerModel, killerRoot, killerDistance = getNearestKiller()
+		local camera = workspace.CurrentCamera
+
+		if localRoot and killerRoot and camera then
+			local color
+			local state
+
+			if killerDistance <= 30 then
+				color = Color3.fromRGB(255, 65, 65)
+				state = "위험"
+
+				if os.clock() - lastDangerWarning >= 4 then
+					lastDangerWarning = os.clock()
+					Library:Notify({
+						Title = "킬러 접근 경고",
+						Description = string.format(
+							"%s | %.0fm",
+							killerModel.Name,
+							killerDistance
+						),
+						Time = 2,
+					})
+				end
+			elseif killerDistance <= 70 then
+				color = Color3.fromRGB(255, 185, 55)
+				state = "주의"
+			else
+				color = Color3.fromRGB(65, 220, 130)
+				state = "안전"
+			end
+
+			local direction = killerRoot.Position - localRoot.Position
+			local flatDirection = Vector3.new(direction.X, 0, direction.Z)
+			local cameraLook = Vector3.new(
+				camera.CFrame.LookVector.X,
+				0,
+				camera.CFrame.LookVector.Z
+			)
+
+			if flatDirection.Magnitude > 0 and cameraLook.Magnitude > 0 then
+				flatDirection = flatDirection.Unit
+				cameraLook = cameraLook.Unit
+				local angle = math.atan2(
+					cameraLook:Cross(flatDirection).Y,
+					cameraLook:Dot(flatDirection)
+				)
+				survivalArrow.Rotation = math.deg(angle)
+			end
+
+			survivalArrow.TextColor3 = color
+			survivalText.TextColor3 = color
+			survivalStroke.Color = color
+			survivalText.Text = string.format(
+				"%s\n%s | %.0fm",
+				state,
+				killerModel.Name,
+				killerDistance
+			)
+		else
+			survivalArrow.Rotation = 0
+			survivalArrow.TextColor3 = Color3.fromRGB(150, 160, 180)
+			survivalText.TextColor3 = Color3.fromRGB(150, 160, 180)
+			survivalStroke.Color = Color3.fromRGB(90, 100, 120)
+			survivalText.Text = "킬러를 찾는 중..."
+		end
+	end
+
+	scanElapsed += delta
+	if scanElapsed >= 1 then
+		scanElapsed = 0
+		scan()
+	end
+
+	if infiniteSprint then
+		Sprinting.StaminaLossDisabled = true
+		Sprinting.Stamina = Sprinting.MaxStamina or 100
+		Sprinting.timeUntilStaminaRecovers = 0
+	end
+
+	if roundJump then
+		local character = localPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+			humanoid.UseJumpPower = true
+			humanoid.JumpPower = math.max(humanoid.JumpPower, 50)
+		end
+	end
+
+	if speedBoost then
+		applySpeedBoost()
+	end
+
+	if moveDuringSkills then
+		applySkillMovement()
+	elseif next(skillLockOriginals) then
+		restoreSkillMovement()
+	end
+
+	if noclip then
+		applyNoclip()
+		updateWallEscape()
+	elseif next(collisionOriginals) then
+		restoreCollisions()
+		insideWallSince = nil
+		lastSafeCFrame = nil
+	end
+
+	local activeGame = FlowGameManager.activeGame
+	local puzzleToggle = Library.Toggles.AzureAutoPuzzle
+	local puzzleEnabled = puzzleToggle and puzzleToggle.Value or autoPuzzle
+
+	if puzzleEnabled
+		and activeGame
+		and activeGame ~= lastSolvedGame
+		and not activeGame.gameEnded
+		and activeGame.Solution then
+		lastSolvedGame = activeGame
+
+		task.delay(0.35, function()
+			local delayedToggle = Library.Toggles.AzureAutoPuzzle
+			local stillEnabled = delayedToggle and delayedToggle.Value or autoPuzzle
+
+			if not stillEnabled
+				or FlowGameManager.activeGame ~= activeGame
+				or activeGame.gameEnded then
+				return
+			end
+
+			local success, failure = pcall(connectPuzzle, activeGame)
+			if not success then
+				lastSolvedGame = nil
+				warn("[AzureForsakenHub] 자동 퍼즐 오류:", failure)
+			else
+				print("[AzureForsakenHub] 자동 퍼즐 연결 완료")
+			end
+		end)
+	elseif not activeGame then
+		lastSolvedGame = nil
+	end
+
+	local localRoot = getRoot(localPlayer.Character)
+
+	for model, data in playerTracked do
+		if not model.Parent then
+			removeTracked(playerTracked, model)
+		else
+			local distance = localRoot and (localRoot.Position - data.root.Position).Magnitude or 0
+			data.highlight.Enabled = playerESP
+			data.billboard.Enabled = playerESP
+			data.label.Text = string.format("%s | %s | %.0fm", model.Name, data.role, distance)
+		end
+	end
+
+	for model, data in generatorTracked do
+		if not model.Parent then
+			removeTracked(generatorTracked, model)
+		else
+			local distance = localRoot and (localRoot.Position - data.root.Position).Magnitude or 0
+			data.highlight.Enabled = generatorESP
+			data.billboard.Enabled = generatorESP
+			data.label.Text = string.format(
+				"발전기 | %.0f%% | %.0fm",
+				data.progress.Value,
+				distance
+			)
+		end
+	end
+end))
+
+scan()
+
+env.AzureForsakenHubCleanup = function()
+	autoPuzzle = false
+	autoAllGenerators = false
+	infiniteSprint = false
+	roundJump = false
+	speedBoost = false
+	applySpeedBoost()
+	moveDuringSkills = false
+	restoreSkillMovement()
+	noclip = false
+	restoreCollisions()
+	insideWallSince = nil
+	lastSafeCFrame = nil
+	attackCameraAim = false
+	survivalMode = false
+	survivalGui:Destroy()
+	if skyFreecam then
+		stopSkyFreecam()
+	end
+	Sprinting.StaminaLossDisabled = false
+
+	for _, connection in connections do
+		connection:Disconnect()
+	end
+
+	for property, originalValue in originalLighting do
+		Lighting[property] = originalValue
+	end
+
+	visualContainer:Destroy()
+
+	if Library and not Library.Unloaded then
+		Library:Unload()
+	end
+
+	env.AzureForsakenHubCleanup = nil
+	env.AzureForsakenLibrary = nil
+end
+
+Library:OnUnload(function()
+	if env.AzureForsakenHubCleanup then
+		autoPuzzle = false
+		autoAllGenerators = false
+		infiniteSprint = false
+		roundJump = false
+		speedBoost = false
+		applySpeedBoost()
+		moveDuringSkills = false
+		restoreSkillMovement()
+		noclip = false
+		restoreCollisions()
+		insideWallSince = nil
+		lastSafeCFrame = nil
+		attackCameraAim = false
+		survivalMode = false
+		survivalGui:Destroy()
+		if skyFreecam then
+			stopSkyFreecam()
+		end
+		Sprinting.StaminaLossDisabled = false
+		local cleanup = env.AzureForsakenHubCleanup
+		env.AzureForsakenHubCleanup = nil
+
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+
+		for property, originalValue in originalLighting do
+			Lighting[property] = originalValue
+		end
+
+		visualContainer:Destroy()
+		env.AzureForsakenLibrary = nil
+	end
+end)
+
+Library:Notify({
+	Title = "포세이큰 (한국어버전) 허브",
+	Description = "Obsidian UI로 로드되었습니다.",
+	Time = 4,
+})
+
+print("[AzureForsakenHub] Obsidian UI 허브 활성화")
